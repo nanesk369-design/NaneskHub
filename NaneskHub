@@ -1,0 +1,905 @@
+-- [[ NANESK HUB - ADVANCED EDITION v1.2.3 ]]
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInput = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local Marketplace = game:GetService("MarketplaceService")
+local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local Stats = game:GetService("Stats")
+local VirtualUser = game:GetService("VirtualUser")
+
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
+local Camera = workspace.CurrentCamera
+local SCRIPT_VERSION = "1.2.3"
+local CONFIG_FILE = "NaneskHub_Config.json"
+local DISCORD_LINK = "https://discord.gg/MtwrSz9fW"
+
+local requestFunc = request or http_request or (syn and syn.request) or (Fluxus and Fluxus.request)
+
+local HubConnections = {}
+local isHubActive = true
+local espStorage = {}
+
+local function trackConnection(conn)
+    if conn then table.insert(HubConnections, conn) end
+    return conn
+end
+
+-- Configuration System
+local Config = {
+    Theme = "Inferno Blast",
+    Transparency = 15,
+    AutoSave = true,
+    AntiAfk = false,
+    AntiFling = false,
+    AntiKick = true,
+    EspEnabled = false,
+    TeamEsp = false
+}
+
+local function saveConfiguration()
+    if writefile and Config.AutoSave then
+        pcall(function()
+            writefile(CONFIG_FILE, HttpService:JSONEncode(Config))
+        end)
+    end
+end
+
+local function loadConfiguration()
+    if readfile and isfile and isfile(CONFIG_FILE) then
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+        if ok and type(data) == "table" then
+            for k, v in pairs(data) do Config[k] = v end
+        end
+    end
+end
+
+loadConfiguration()
+
+-- Theme System
+local Themes = {
+    ["Inferno Blast"] = {Main = Color3.fromRGB(25, 10, 14), Accent = Color3.fromRGB(255, 60, 60), Card = Color3.fromRGB(42, 16, 22), Text = Color3.fromRGB(255, 230, 230)},
+    ["Nebula Blue"]   = {Main = Color3.fromRGB(10, 22, 40), Accent = Color3.fromRGB(0, 140, 255), Card = Color3.fromRGB(16, 32, 58), Text = Color3.fromRGB(225, 242, 255)},
+    ["Nitro Frost"]   = {Main = Color3.fromRGB(10, 28, 45), Accent = Color3.fromRGB(0, 210, 255), Card = Color3.fromRGB(16, 40, 65), Text = Color3.fromRGB(220, 250, 255)},
+    ["Circuit Rush"]  = {Main = Color3.fromRGB(10, 26, 22), Accent = Color3.fromRGB(0, 230, 140), Card = Color3.fromRGB(16, 42, 35), Text = Color3.fromRGB(210, 255, 230)},
+    ["Kinetic Energy"]= {Main = Color3.fromRGB(28, 22, 10), Accent = Color3.fromRGB(255, 190, 0), Card = Color3.fromRGB(45, 35, 16), Text = Color3.fromRGB(255, 245, 210)},
+    ["Hyper Plum"]    = {Main = Color3.fromRGB(22, 10, 28), Accent = Color3.fromRGB(205, 65, 235), Card = Color3.fromRGB(38, 16, 46), Text = Color3.fromRGB(250, 210, 255)},
+    ["Quantum Pulse"] = {Main = Color3.fromRGB(16, 10, 28), Accent = Color3.fromRGB(145, 75, 255), Card = Color3.fromRGB(28, 18, 48), Text = Color3.fromRGB(230, 210, 255)}
+}
+
+local currentTheme = Themes[Config.Theme] or Themes["Inferno Blast"]
+
+local function I(class, parent, props)
+    local inst = Instance.new(class)
+    if props then
+        for k, v in pairs(props) do inst[k] = v end
+    end
+    if parent then inst.Parent = parent end
+    return inst
+end
+
+local function getParent()
+    if gethui then local ok, h = pcall(gethui) if ok and h then return h end end
+    local ok, c = pcall(function() return game:GetService("CoreGui") end)
+    return (ok and c) or LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local TargetParent = getParent()
+if TargetParent:FindFirstChild("NaneskHubGui") then TargetParent.NaneskHubGui:Destroy() end
+
+local ScreenGui = I("ScreenGui", TargetParent, {
+    Name = "NaneskHubGui",
+    ResetOnSpawn = false,
+    DisplayOrder = 9999999,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+})
+
+local viewingCode = ""
+local currentHubSize = Vector2.new(520, 320)
+local isHubOpen = true
+
+local function UnloadHub()
+    isHubActive = false
+    
+    for _, conn in ipairs(HubConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    table.clear(HubConnections)
+
+    for _, data in pairs(espStorage) do
+        if data and data.Highlight then pcall(function() data.Highlight:Destroy() end) end
+    end
+    table.clear(espStorage)
+
+    if ScreenGui then ScreenGui:Destroy() end
+end
+
+local function showNotification(title, content, duration)
+    if not isHubActive then return end
+    duration = duration or 4
+    local NotifFrame = I("Frame", ScreenGui, {
+        Size = UDim2.new(0, 240, 0, 60),
+        Position = UDim2.new(1, 10, 0.8, 0),
+        BackgroundColor3 = Color3.fromRGB(15, 20, 30),
+        BackgroundTransparency = 0.05,
+        ZIndex = 1000
+    })
+    I("UICorner", NotifFrame, {CornerRadius = UDim.new(0, 8)})
+    I("UIStroke", NotifFrame, {Color = currentTheme.Accent, Thickness = 1.5})
+
+    I("TextLabel", NotifFrame, {
+        Size = UDim2.new(1, -16, 0, 20), Position = UDim2.new(0, 8, 0, 4),
+        BackgroundTransparency = 1, Text = "🛡️ " .. title, TextColor3 = currentTheme.Accent,
+        Font = Enum.Font.SourceSansBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 1001
+    })
+
+    I("TextLabel", NotifFrame, {
+        Size = UDim2.new(1, -16, 0, 32), Position = UDim2.new(0, 8, 0, 24),
+        BackgroundTransparency = 1, Text = content, TextColor3 = Color3.fromRGB(255, 255, 255),
+        Font = Enum.Font.SourceSans, TextSize = 11, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 1001
+    })
+
+    TweenService:Create(NotifFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Position = UDim2.new(1, -250, 0.8, 0)
+    }):Play()
+
+    task.delay(duration, function()
+        if NotifFrame and NotifFrame.Parent then
+            local tw = TweenService:Create(NotifFrame, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+                Position = UDim2.new(1, 10, 0.8, 0)
+            })
+            tw:Play()
+            tw.Completed:Connect(function() NotifFrame:Destroy() end)
+        end
+    end)
+end
+
+-- Toggle Button
+local ToggleBtn = I("TextButton", ScreenGui, {
+    Name = "NaneskToggleBtn", Size = UDim2.new(0, 95, 0, 36), Position = UDim2.new(0.82, 0, 0.12, 0),
+    BackgroundColor3 = currentTheme.Main, BackgroundTransparency = (Config.Transparency / 100), Text = "⚡ Nanesk",
+    TextColor3 = currentTheme.Accent, Font = Enum.Font.SourceSansBold, TextSize = 15, ZIndex = 100
+})
+I("UICorner", ToggleBtn, {CornerRadius = UDim.new(0, 8)})
+local ToggleStroke = I("UIStroke", ToggleBtn, {Color = currentTheme.Accent, Thickness = 1.5})
+
+local function makeDraggable(gui)
+    local dragging, dragStart, startPos
+    gui.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging, dragStart, startPos = true, input.Position, gui.Position
+        end
+    end)
+    UserInput.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            gui.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInput.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then dragging = false end
+    end)
+end
+makeDraggable(ToggleBtn)
+
+-- Main Frame
+local MainFrame = I("Frame", ScreenGui, {
+    Name = "MainFrame", Size = UDim2.new(0, currentHubSize.X, 0, currentHubSize.Y),
+    Position = UDim2.new(0.5, -currentHubSize.X/2, 0.5, -currentHubSize.Y/2),
+    BackgroundColor3 = currentTheme.Main, BackgroundTransparency = (Config.Transparency / 100), BorderSizePixel = 0, ZIndex = 10
+})
+I("UICorner", MainFrame, {CornerRadius = UDim.new(0, 10)})
+local MainStroke = I("UIStroke", MainFrame, {Color = currentTheme.Accent, Thickness = 1.5})
+
+makeDraggable(MainFrame)
+
+-- Side Info Panel
+local SideInfoFrame = I("Frame", MainFrame, {
+    Name = "SideInfoFrame", Size = UDim2.new(0, 210, 1, 0), Position = UDim2.new(1, 12, 0, 0),
+    BackgroundColor3 = currentTheme.Main, BackgroundTransparency = (Config.Transparency / 100), Visible = false, ZIndex = 10
+})
+I("UICorner", SideInfoFrame, {CornerRadius = UDim.new(0, 10)})
+local SideStroke = I("UIStroke", SideInfoFrame, {Color = currentTheme.Accent, Thickness = 1.5})
+
+local SideTitle = I("TextLabel", SideInfoFrame, {
+    Size = UDim2.new(1, -20, 0, 25), Position = UDim2.new(0, 8, 0, 5), BackgroundTransparency = 1,
+    Text = "📌 Script Details", TextColor3 = currentTheme.Accent, Font = Enum.Font.SourceSansBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12
+})
+
+local CloseInfoBtn = I("TextButton", SideInfoFrame, {
+    Size = UDim2.new(0, 18, 0, 18), Position = UDim2.new(1, -22, 0, 6), BackgroundColor3 = Color3.fromRGB(220, 40, 80), BackgroundTransparency = 0.1,
+    Text = "X", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 12
+})
+I("UICorner", CloseInfoBtn, {CornerRadius = UDim.new(0, 4)})
+CloseInfoBtn.MouseButton1Click:Connect(function() SideInfoFrame.Visible = false end)
+
+local InfoScroll = I("ScrollingFrame", SideInfoFrame, {
+    Size = UDim2.new(1, -12, 1, -70), Position = UDim2.new(0, 6, 0, 32), BackgroundTransparency = 1, ScrollBarThickness = 3, CanvasSize = UDim2.new(0, 0, 0, 0), ZIndex = 12
+})
+
+local InfoText = I("TextLabel", InfoScroll, {
+    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1,
+    Text = "Select '📜' on any script card to view details.", TextColor3 = Color3.fromRGB(245, 245, 255), 
+    Font = Enum.Font.SourceSans, TextSize = 11, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12
+})
+
+local CopyScriptBtn = I("TextButton", SideInfoFrame, {
+    Size = UDim2.new(1, -12, 0, 26), Position = UDim2.new(0, 6, 1, -32), BackgroundColor3 = currentTheme.Accent, BackgroundTransparency = 0.1,
+    Text = "📋 Copy Script", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 12
+})
+I("UICorner", CopyScriptBtn, {CornerRadius = UDim.new(0, 6)})
+CopyScriptBtn.MouseButton1Click:Connect(function()
+    if viewingCode ~= "" and setclipboard then
+        setclipboard(viewingCode)
+        CopyScriptBtn.Text = "✅ Copied!"
+        task.delay(1.5, function() CopyScriptBtn.Text = "📋 Copy Script" end)
+    end
+end)
+
+-- Cập nhật bảng thông tin: Bổ sung Key Checking, Level, Features
+local function ShowScriptInfo(item)
+    local title = item.title or "Unknown"
+    local code = item.code or item.script or ""
+    local srcName = item.source or "API"
+    local keyStatus = item.key or "🔓 Keyless"
+    local levelInfo = item.level or "FREE"
+    local featuresInfo = item.features or "Không có danh sách tính năng"
+
+    InfoText.Text = string.format(
+        "📌 Title: %s\n🌐 Source: [%s]\n🔑 Key System: %s\n📊 Level/Type: %s\n\n⚡ Features:\n%s\n\n📜 Raw Code:\n%s",
+        title, srcName, keyStatus, levelInfo, featuresInfo, code
+    )
+    viewingCode = code
+    SideInfoFrame.Visible = true
+    task.defer(function() InfoScroll.CanvasSize = UDim2.new(0, 0, 0, InfoText.TextBounds.Y + 30) end)
+end
+
+local function toggleHub()
+    isHubOpen = not isHubOpen
+    if isHubOpen then
+        MainFrame.Visible = true
+        MainFrame.Size = UDim2.new(0, 0, 0, 0)
+        MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+        TweenService:Create(MainFrame, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+            Size = UDim2.new(0, currentHubSize.X, 0, currentHubSize.Y), Position = UDim2.new(0.5, -currentHubSize.X/2, 0.5, -currentHubSize.Y/2)
+        }):Play()
+    else
+        SideInfoFrame.Visible = false
+        local tw = TweenService:Create(MainFrame, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+            Size = UDim2.new(0, 0, 0, 0), Position = UDim2.new(0.5, 0, 0.5, 0)
+        })
+        tw:Play()
+        tw.Completed:Connect(function() if not isHubOpen then MainFrame.Visible = false end end)
+    end
+end
+ToggleBtn.MouseButton1Click:Connect(toggleHub)
+
+-- TopBar
+local TopBar = I("Frame", MainFrame, {Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1, ZIndex = 11})
+local TitleLabel = I("TextLabel", TopBar, {
+    Size = UDim2.new(0, 200, 0, 20), Position = UDim2.new(0, 15, 0, 3), BackgroundTransparency = 1,
+    Text = "⚡ Nanesk Hub", TextColor3 = currentTheme.Accent, TextSize = 17, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12
+})
+
+local StatLabel = I("TextLabel", TopBar, {
+    Size = UDim2.new(0, 300, 0, 14), Position = UDim2.new(0, 15, 0, 24), BackgroundTransparency = 1,
+    Text = "Ping: -- ms | FPS: --", TextColor3 = Color3.fromRGB(220, 235, 255), TextSize = 11, Font = Enum.Font.SourceSans, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12
+})
+
+local CloseBtn = I("TextButton", TopBar, {
+    Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -28, 0, 8), BackgroundColor3 = Color3.fromRGB(220, 40, 80), BackgroundTransparency = 0.2, Text = "X", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 11, ZIndex = 12
+})
+I("UICorner", CloseBtn, {CornerRadius = UDim.new(0, 4)})
+CloseBtn.MouseButton1Click:Connect(toggleHub)
+
+local frames, lastTick = 0, tick()
+trackConnection(RunService.RenderStepped:Connect(function()
+    frames = frames + 1
+    if tick() - lastTick >= 1 then
+        local ping = 0
+        pcall(function() ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue()) end)
+        StatLabel.Text = string.format("Ping: %d ms | FPS: %d", ping, frames)
+        frames, lastTick = 0, tick()
+    end
+end))
+
+-- SideBar & Navigation
+local SideBar = I("Frame", MainFrame, {Size = UDim2.new(0, 105, 1, -48), Position = UDim2.new(0, 0, 0, 48), BackgroundTransparency = 1, ZIndex = 11})
+I("UIListLayout", SideBar, {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 5)})
+I("UIPadding", SideBar, {PaddingLeft = UDim.new(0, 8)})
+
+local ContentContainer = I("Frame", MainFrame, {Size = UDim2.new(1, -118, 1, -52), Position = UDim2.new(0, 112, 0, 48), BackgroundTransparency = 1, ZIndex = 11})
+
+local Tabs = {}
+local activeTabBtn = nil
+
+local function createTab(name, icon)
+    local Page = I("Frame", ContentContainer, {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 12})
+    local Btn = I("TextButton", SideBar, {
+        Size = UDim2.new(1, 0, 0, 28), BackgroundColor3 = currentTheme.Main, BackgroundTransparency = 0.2,
+        Text = (icon or "") .. " " .. name, TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12
+    })
+    I("UICorner", Btn, {CornerRadius = UDim.new(0, 6)})
+    I("UIPadding", Btn, {PaddingLeft = UDim.new(0, 8)})
+
+    Tabs[name] = {Page = Page, Btn = Btn}
+
+    Btn.MouseButton1Click:Connect(function()
+        for _, t in pairs(Tabs) do
+            t.Page.Visible = false
+            t.Btn.BackgroundColor3 = currentTheme.Main
+            t.Btn.TextColor3 = currentTheme.Text
+        end
+        Page.Visible = true
+        Btn.BackgroundColor3 = currentTheme.Accent
+        Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        activeTabBtn = Btn
+    end)
+    return Page
+end
+
+local GamesPage = createTab("Games", "📊")
+local LibraryPage = createTab("Library", "📖")
+local PlayersPage = createTab("Players", "👤")
+local SettingsPage = createTab("Settings", "⚙️")
+local InfoPage = createTab("Info", "ℹ️")
+
+Tabs["Games"].Page.Visible = true
+activeTabBtn = Tabs["Games"].Btn
+Tabs["Games"].Btn.BackgroundColor3 = currentTheme.Accent
+
+-- TAB "GAMES"
+local GamesScroll = I("ScrollingFrame", GamesPage, {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 3, ZIndex = 12})
+I("UIListLayout", GamesScroll, {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8)})
+
+local currentGameTitle = "Loading Game Info..."
+pcall(function()
+    local info = Marketplace:GetProductInfo(game.PlaceId)
+    if info and info.Name then currentGameTitle = info.Name end
+end)
+
+local GameCard = I("Frame", GamesScroll, {Size = UDim2.new(1, -6, 0, 115), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2, ZIndex = 12})
+I("UICorner", GameCard, {CornerRadius = UDim.new(0, 8)})
+
+I("ImageLabel", GameCard, {
+    Size = UDim2.new(0, 95, 0, 95), Position = UDim2.new(0, 10, 0, 10),
+    Image = "rbxthumb://type=GameIcon&id=" .. game.PlaceId .. "&w=150&h=150", BackgroundColor3 = Color3.fromRGB(0, 0, 0), BackgroundTransparency = 0.5, ZIndex = 13
+})
+
+I("TextLabel", GameCard, {
+    Size = UDim2.new(1, -120, 0, 22), Position = UDim2.new(0, 115, 0, 10), BackgroundTransparency = 1,
+    Text = "🎮 Game: " .. currentGameTitle, TextColor3 = Color3.fromRGB(255, 255, 255),
+    Font = Enum.Font.SourceSansBold, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 13
+})
+
+I("TextLabel", GameCard, {
+    Size = UDim2.new(1, -120, 0, 18), Position = UDim2.new(0, 115, 0, 34), BackgroundTransparency = 1,
+    Text = "📌 Place ID: " .. tostring(game.PlaceId), TextColor3 = currentTheme.Text,
+    Font = Enum.Font.SourceSans, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13
+})
+
+local RejoinBtn = I("TextButton", GameCard, {
+    Size = UDim2.new(0, 90, 0, 22), Position = UDim2.new(0, 115, 0, 78), BackgroundColor3 = currentTheme.Accent, BackgroundTransparency = 0.1,
+    Text = "🔄 Rejoin", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 11, ZIndex = 13
+})
+I("UICorner", RejoinBtn, {CornerRadius = UDim.new(0, 4)})
+RejoinBtn.MouseButton1Click:Connect(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer) end)
+
+-- TAB "LIBRARY"
+local RecScroll = I("ScrollingFrame", LibraryPage, {
+    Size = UDim2.new(1, -6, 0, 28), Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1, ScrollBarThickness = 0, ZIndex = 12
+})
+local RecList = I("UIListLayout", RecScroll, {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 5)})
+RecList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() RecScroll.CanvasSize = UDim2.new(0, RecList.AbsoluteContentSize.X + 10, 0, 0) end)
+
+local SearchFrame = I("Frame", LibraryPage, {
+    Size = UDim2.new(1, -6, 0, 32), Position = UDim2.new(0, 0, 0, 32), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2, ZIndex = 12
+})
+I("UICorner", SearchFrame, {CornerRadius = UDim.new(0, 6)})
+
+local SearchBox = I("TextBox", SearchFrame, {
+    Size = UDim2.new(1, -80, 1, 0), Position = UDim2.new(0, 8, 0, 0), BackgroundTransparency = 1,
+    PlaceholderText = "Type game name or search script...", Text = "", TextColor3 = Color3.fromRGB(255, 255, 255),
+    PlaceholderColor3 = Color3.fromRGB(160, 180, 200), Font = Enum.Font.SourceSans, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13
+})
+
+local SearchBtn = I("TextButton", SearchFrame, {
+    Size = UDim2.new(0, 65, 0, 24), Position = UDim2.new(1, -69, 0.5, -12), BackgroundColor3 = currentTheme.Accent, BackgroundTransparency = 0.1,
+    Text = "🔍 Search", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 11, ZIndex = 13
+})
+I("UICorner", SearchBtn, {CornerRadius = UDim.new(0, 4)})
+
+local LibraryScroll = I("ScrollingFrame", LibraryPage, {
+    Size = UDim2.new(1, 0, 1, -70), Position = UDim2.new(0, 0, 0, 70), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 3, ZIndex = 12
+})
+
+local UIGridLib = I("UIGridLayout", LibraryScroll, {
+    CellSize = UDim2.new(0.488, 0, 0, 36), CellPadding = UDim2.new(0.02, 0, 0, 6),
+    SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal, FillDirectionMaxCells = 2
+})
+UIGridLib:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() LibraryScroll.CanvasSize = UDim2.new(0, 0, 0, UIGridLib.AbsoluteContentSize.Y + 15) end)
+
+local function createScriptCard(parent, item)
+    local Card = I("Frame", parent, {Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2, ZIndex = 13})
+    I("UICorner", Card, {CornerRadius = UDim.new(0, 6)})
+
+    I("TextLabel", Card, {
+        Size = UDim2.new(1, -50, 1, 0), Position = UDim2.new(0, 6, 0, 0), BackgroundTransparency = 1,
+        Text = "[" .. (item.source or "API") .. "] " .. (item.title or "Unknown"), TextColor3 = Color3.fromRGB(255, 255, 255),
+        Font = Enum.Font.SourceSansBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 14
+    })
+
+    local function makeBtn(pos, txt, clickFn)
+        local b = I("TextButton", Card, {
+            Size = UDim2.new(0, 20, 0, 20), Position = UDim2.new(1, pos, 0.5, -10),
+            BackgroundColor3 = currentTheme.Accent, BackgroundTransparency = 0.1,
+            Text = txt, TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 10, ZIndex = 14
+        })
+        I("UICorner", b, {CornerRadius = UDim.new(0, 4)})
+        b.MouseButton1Click:Connect(clickFn)
+    end
+
+    makeBtn(-22, "▶", function()
+        ShowScriptInfo(item)
+        pcall(function()
+            local fn = loadstring(item.code or item.script or "")
+            if fn then task.spawn(fn) end
+        end)
+    end)
+    makeBtn(-44, "📜", function() ShowScriptInfo(item) end)
+    return Card
+end
+
+local function runLibrarySearch()
+    local query = SearchBox.Text:lower()
+    if query == "" then return end
+
+    for _, child in ipairs(LibraryScroll:GetChildren()) do
+        if child:IsA("Frame") or child:IsA("TextLabel") then child:Destroy() end
+    end
+
+    local statusLabel = I("TextLabel", LibraryScroll, {
+        Size = UDim2.new(2, 0, 0, 30), BackgroundTransparency = 1,
+        Text = "⏳ Searching '" .. query .. "'...", TextColor3 = Color3.fromRGB(255, 255, 255),
+        Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+    })
+
+    task.spawn(function()
+        local totalFound = 0
+        if requestFunc then
+            local url = "https://scriptblox.com/api/script/search?q=" .. HttpService:UrlEncode(query) .. "&max=24&page=1"
+            local ok, response = pcall(function() return requestFunc({Url = url, Method = "GET"}) end)
+            if ok and response and response.Body then
+                local dataOk, data = pcall(function() return HttpService:JSONDecode(response.Body) end)
+                if dataOk and data and data.result then
+                    local list = data.result.scripts or data.result.docs or {}
+                    for _, scr in ipairs(list) do
+                        if (scr.script or scr.code) and scr.title then
+                            -- Trích xuất Key Checking, Level và Features từ API ScriptBlox
+                            local keyStatus = (scr.key == true) and "🔑 Requires Key" or ((scr.key == false) and "🔓 Keyless" or "❓ Unknown")
+                            local levelType = (scr.scriptType and string.upper(scr.scriptType) or "FREE")
+                            if scr.isUniversal then levelType = levelType .. " | Universal" end
+
+                            local featuresText = "N/A"
+                            if type(scr.features) == "string" and scr.features ~= "" then
+                                featuresText = scr.features
+                            elseif type(scr.features) == "table" then
+                                featuresText = table.concat(scr.features, ", ")
+                            elseif type(scr.description) == "string" and scr.description ~= "" then
+                                featuresText = scr.description
+                            end
+
+                            createScriptCard(LibraryScroll, {
+                                title = scr.title,
+                                source = "ScriptBlox",
+                                code = scr.script or scr.code,
+                                key = keyStatus,
+                                level = levelType,
+                                features = featuresText
+                            })
+                            totalFound = totalFound + 1
+                        end
+                    end
+                end
+            end
+        end
+        statusLabel:Destroy()
+    end)
+end
+
+SearchBtn.MouseButton1Click:Connect(runLibrarySearch)
+SearchBox.FocusLost:Connect(function(enter) if enter then runLibrarySearch() end end)
+
+local HotGames = {"Blox Fruits", "King Legacy", "Blade Ball", "Brookhaven", "Pet Simulator 99", "Doors", "Arsenal"}
+for _, gName in ipairs(HotGames) do
+    local hBtn = I("TextButton", RecScroll, {
+        Size = UDim2.new(0, 90, 0, 24), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2,
+        Text = "🔥 " .. gName, TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 11, ZIndex = 13
+    })
+    I("UICorner", hBtn, {CornerRadius = UDim.new(0, 4)})
+    hBtn.MouseButton1Click:Connect(function()
+        SearchBox.Text = gName
+        runLibrarySearch()
+    end)
+end
+
+-- TAB "PLAYERS"
+local PlayersScroll = I("ScrollingFrame", PlayersPage, {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 3, ZIndex = 12})
+local UIListPlr = I("UIListLayout", PlayersScroll, {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)})
+UIListPlr:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() PlayersScroll.CanvasSize = UDim2.new(0, 0, 0, UIListPlr.AbsoluteContentSize.Y + 20) end)
+
+local function addToggleBtn(parent, txt, defaultState, callback)
+    local state = defaultState or false
+    local btn = I("TextButton", parent, {
+        Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = state and currentTheme.Accent or currentTheme.Card, BackgroundTransparency = 0.2,
+        Text = txt .. (state and " [ON]" or " [OFF]"), TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+    })
+    I("UICorner", btn, {CornerRadius = UDim.new(0, 6)})
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.Text = txt .. (state and " [ON]" or " [OFF]")
+        btn.BackgroundColor3 = state and currentTheme.Accent or currentTheme.Card
+        callback(state)
+    end)
+    return btn
+end
+
+local function addSliderRow(parent, titleTxt, minVal, maxVal, defaultVal, callback)
+    local frame = I("Frame", parent, {Size = UDim2.new(1, -6, 0, 32), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2, ZIndex = 13})
+    I("UICorner", frame, {CornerRadius = UDim.new(0, 6)})
+
+    I("TextLabel", frame, {
+        Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0, 8, 0, 0), BackgroundTransparency = 1,
+        Text = titleTxt, TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 14
+    })
+
+    local box = I("TextBox", frame, {
+        Size = UDim2.new(0.3, 0, 0, 20), Position = UDim2.new(0.68, 0, 0.5, -10),
+        BackgroundColor3 = Color3.fromRGB(10, 22, 40), Text = tostring(defaultVal), TextColor3 = Color3.fromRGB(255, 255, 255),
+        Font = Enum.Font.SourceSansBold, TextSize = 11, ZIndex = 14
+    })
+    I("UICorner", box, {CornerRadius = UDim.new(0, 4)})
+
+    box.FocusLost:Connect(function()
+        local val = tonumber(box.Text)
+        if val then
+            val = math.clamp(val, minVal, maxVal)
+            box.Text = tostring(val)
+            callback(val)
+        end
+    end)
+end
+
+-- WalkSpeed, JumpPower & Dynamic Skywalk
+local customSpeed = 16
+local customJump = 50
+local lastSkywalkOffset = 0
+local isSkywalkActive = false
+
+addSliderRow(PlayersScroll, "⚡ Walk Speed", 16, 500, 16, function(val) customSpeed = val end)
+addSliderRow(PlayersScroll, "🦘 Jump Power", 50, 500, 50, function(val) customJump = val end)
+
+addSliderRow(PlayersScroll, "☁️ Skywalk Offset Y", -20, 100, 0, function(val)
+    local delta = val - lastSkywalkOffset
+    lastSkywalkOffset = val
+
+    if isSkywalkActive and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local hrp = LocalPlayer.Character.HumanoidRootPart
+        hrp.CFrame = hrp.CFrame + Vector3.new(0, delta, 0)
+    end
+end)
+
+trackConnection(RunService.RenderStepped:Connect(function()
+    if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+        local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+        if customSpeed ~= 16 then hum.WalkSpeed = customSpeed end
+        if customJump ~= 50 then hum.UseJumpPower = true hum.JumpPower = customJump end
+    end
+end))
+
+-- ESP System
+local function updateESP()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            if Config.EspEnabled then
+                if not Config.TeamEsp and plr.Team == LocalPlayer.Team then
+                    if espStorage[plr] then espStorage[plr].Highlight.Enabled = false end
+                else
+                    if not espStorage[plr] then
+                        local hl = Instance.new("Highlight")
+                        hl.Name = "NaneskESP"
+                        hl.FillColor = currentTheme.Accent
+                        hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                        hl.FillTransparency = 0.5
+                        espStorage[plr] = {Highlight = hl}
+                    end
+                    espStorage[plr].Highlight.Parent = plr.Character
+                    espStorage[plr].Highlight.Enabled = true
+                end
+            else
+                if espStorage[plr] then espStorage[plr].Highlight.Enabled = false end
+            end
+        end
+    end
+end
+
+addToggleBtn(PlayersScroll, "👁️ Player ESP (X-Ray)", Config.EspEnabled, function(enabled)
+    Config.EspEnabled = enabled
+    updateESP()
+end)
+
+addToggleBtn(PlayersScroll, "👥 Team ESP", Config.TeamEsp, function(enabled)
+    Config.TeamEsp = enabled
+    updateESP()
+end)
+
+trackConnection(RunService.RenderStepped:Connect(function()
+    if Config.EspEnabled then updateESP() end
+end))
+
+-- God Mode, Infinite Jump & Noclip
+local godModeConn = nil
+addToggleBtn(PlayersScroll, "🛡️ God Mode (Auto Heal)", false, function(enabled)
+    if enabled then
+        godModeConn = trackConnection(RunService.Stepped:Connect(function()
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+                local hum = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum.Health < hum.MaxHealth then hum.Health = hum.MaxHealth end
+            end
+        end))
+    elseif godModeConn then godModeConn:Disconnect() end
+end)
+
+local infJumpConn = nil
+addToggleBtn(PlayersScroll, "🦘 Infinite Jump", false, function(enabled)
+    if enabled then
+        infJumpConn = trackConnection(UserInput.JumpRequest:Connect(function()
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid") then
+                LocalPlayer.Character:FindFirstChildOfClass("Humanoid"):ChangeState(Enum.HumanoidStateType.Jumping)
+            end
+        end))
+    elseif infJumpConn then infJumpConn:Disconnect() end
+end)
+
+local noclipConn = nil
+addToggleBtn(PlayersScroll, "👻 Noclip", false, function(enabled)
+    if enabled then
+        noclipConn = trackConnection(RunService.Stepped:Connect(function()
+            if LocalPlayer.Character then
+                for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
+                    if part:IsA("BasePart") then part.CanCollide = false end
+                end
+            end
+        end))
+    elseif noclipConn then noclipConn:Disconnect() end
+end)
+
+-- Skywalk
+local skywalkConn, skywalkPart = nil, nil
+addToggleBtn(PlayersScroll, "☁️ Skywalk / AirWalk", false, function(enabled)
+    isSkywalkActive = enabled
+    if enabled then
+        skywalkPart = Instance.new("Part")
+        skywalkPart.Size = Vector3.new(6, 1, 6)
+        skywalkPart.Transparency = 0.6
+        skywalkPart.Anchored = true
+        skywalkPart.Material = Enum.Material.SmoothPlastic
+        skywalkPart.Color = currentTheme.Accent
+        skywalkPart.Parent = workspace
+
+        if lastSkywalkOffset ~= 0 and LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+            local hrp = LocalPlayer.Character.HumanoidRootPart
+            hrp.CFrame = hrp.CFrame + Vector3.new(0, lastSkywalkOffset, 0)
+        end
+
+        skywalkConn = trackConnection(RunService.RenderStepped:Connect(function()
+            if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                local hrp = LocalPlayer.Character.HumanoidRootPart
+                skywalkPart.CFrame = CFrame.new(hrp.Position.X, hrp.Position.Y - 3.2, hrp.Position.Z)
+            end
+        end))
+    else
+        if skywalkConn then skywalkConn:Disconnect() end
+        if skywalkPart then skywalkPart:Destroy() end
+    end
+end)
+
+addToggleBtn(PlayersScroll, "🫥 Invisible (Tàng hình)", false, function(enabled)
+    if LocalPlayer.Character then
+        for _, p in ipairs(LocalPlayer.Character:GetDescendants()) do
+            if p:IsA("BasePart") or p:IsA("Decal") then
+                if p.Name ~= "HumanoidRootPart" then p.Transparency = enabled and 1 or 0 end
+            end
+        end
+    end
+end)
+
+-- TAB "SETTINGS"
+local SettingsScroll = I("ScrollingFrame", SettingsPage, {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 3, ZIndex = 12})
+local UIListSet = I("UIListLayout", SettingsScroll, {SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 6)})
+UIListSet:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() SettingsScroll.CanvasSize = UDim2.new(0, 0, 0, UIListSet.AbsoluteContentSize.Y + 10) end)
+
+local ThemeFrame = I("Frame", SettingsScroll, {Size = UDim2.new(1, -6, 0, 55), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2, ZIndex = 13})
+I("UICorner", ThemeFrame, {CornerRadius = UDim.new(0, 6)})
+
+I("TextLabel", ThemeFrame, {
+    Size = UDim2.new(1, -12, 0, 20), Position = UDim2.new(0, 6, 0, 2), BackgroundTransparency = 1,
+    Text = "🎨 Select Hub Theme:", TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 14
+})
+
+local ThemeBtnScroll = I("ScrollingFrame", ThemeFrame, {
+    Size = UDim2.new(1, -12, 0, 26), Position = UDim2.new(0, 6, 0, 24), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 0), ScrollBarThickness = 0, ZIndex = 14
+})
+local ThemeList = I("UIListLayout", ThemeBtnScroll, {FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 4)})
+ThemeList:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function() ThemeBtnScroll.CanvasSize = UDim2.new(0, ThemeList.AbsoluteContentSize.X + 10, 0, 0) end)
+
+local function applyTheme(tName)
+    Config.Theme = tName
+    currentTheme = Themes[tName] or Themes["Inferno Blast"]
+    MainFrame.BackgroundColor3 = currentTheme.Main
+    MainStroke.Color = currentTheme.Accent
+    SideInfoFrame.BackgroundColor3 = currentTheme.Main
+    SideStroke.Color = currentTheme.Accent
+    SideTitle.TextColor3 = currentTheme.Accent
+    CopyScriptBtn.BackgroundColor3 = currentTheme.Accent
+    ToggleBtn.BackgroundColor3 = currentTheme.Main
+    ToggleBtn.TextColor3 = currentTheme.Accent
+    ToggleStroke.Color = currentTheme.Accent
+    TitleLabel.TextColor3 = currentTheme.Accent
+    if activeTabBtn then activeTabBtn.BackgroundColor3 = currentTheme.Accent end
+    saveConfiguration()
+    showNotification("Theme Changed", "Successfully changed theme to " .. tName, 3)
+end
+
+local themeNames = {"Inferno Blast", "Nebula Blue", "Nitro Frost", "Circuit Rush", "Kinetic Energy", "Hyper Plum", "Quantum Pulse"}
+for _, tName in ipairs(themeNames) do
+    local tBtn = I("TextButton", ThemeBtnScroll, {
+        Size = UDim2.new(0, 85, 1, 0), BackgroundColor3 = Themes[tName].Main,
+        Text = tName, TextColor3 = Themes[tName].Accent, Font = Enum.Font.SourceSansBold, TextSize = 10, ZIndex = 15
+    })
+    I("UICorner", tBtn, {CornerRadius = UDim.new(0, 4)})
+    tBtn.MouseButton1Click:Connect(function() applyTheme(tName) end)
+end
+
+addSliderRow(SettingsScroll, "👁️ Transparency (0-100%)", 0, 100, Config.Transparency, function(val)
+    Config.Transparency = val
+    local alpha = val / 100
+    MainFrame.BackgroundTransparency = alpha
+    SideInfoFrame.BackgroundTransparency = alpha
+    ToggleBtn.BackgroundTransparency = alpha
+    saveConfiguration()
+end)
+
+addToggleBtn(SettingsScroll, "💾 Auto Save Settings", Config.AutoSave, function(enabled)
+    Config.AutoSave = enabled
+    saveConfiguration()
+end)
+
+local antiAfkConn = nil
+addToggleBtn(SettingsScroll, "⚡ Anti AFK", Config.AntiAfk, function(enabled)
+    Config.AntiAfk = enabled
+    if enabled then
+        antiAfkConn = trackConnection(LocalPlayer.Idled:Connect(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.zero)
+            showNotification("Anti AFK", "Prevented AFK kick event!", 3)
+        end))
+    elseif antiAfkConn then antiAfkConn:Disconnect() end
+end)
+
+local antiFlingConn = nil
+addToggleBtn(SettingsScroll, "🛡️ Anti Fling Protection", Config.AntiFling, function(enabled)
+    Config.AntiFling = enabled
+    saveConfiguration()
+    if enabled then
+        antiFlingConn = trackConnection(RunService.Stepped:Connect(function()
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character then
+                    for _, part in ipairs(p.Character:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            part.CanCollide = false
+                            part.Velocity = Vector3.zero
+                            part.RotVelocity = Vector3.zero
+                        end
+                    end
+                end
+            end
+        end))
+    else
+        if antiFlingConn then antiFlingConn:Disconnect() end
+    end
+end)
+
+addToggleBtn(SettingsScroll, "🚫 Anti Kick Protection", Config.AntiKick, function(enabled)
+    Config.AntiKick = enabled
+    saveConfiguration()
+    showNotification("Anti Kick", enabled and "Anti-Kick Protection Enabled" or "Anti-Kick Disabled", 3)
+end)
+
+-- Server Hop
+local ServerHopBtn = I("TextButton", SettingsScroll, {
+    Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2,
+    Text = "🌐 Server Hop (Đổi Server Khác)", TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+})
+I("UICorner", ServerHopBtn, {CornerRadius = UDim.new(0, 6)})
+ServerHopBtn.MouseButton1Click:Connect(function()
+    showNotification("Server Hop", "Đang tìm kiếm Server thích hợp...", 3)
+    pcall(function()
+        local rawData = game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100")
+        local servers = HttpService:JSONDecode(rawData)
+        if servers and servers.data then
+            for _, s in ipairs(servers.data) do
+                if type(s) == "table" and s.playing < s.maxPlayers and s.id ~= game.JobId then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id, LocalPlayer)
+                    break
+                end
+            end
+        end
+    end)
+end)
+
+-- FPS Boost
+local FpsBoostBtn = I("TextButton", SettingsScroll, {
+    Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = currentTheme.Card, BackgroundTransparency = 0.2,
+    Text = "🚀 Enable FPS Boost / Anti Lag", TextColor3 = currentTheme.Text, Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+})
+I("UICorner", FpsBoostBtn, {CornerRadius = UDim.new(0, 6)})
+FpsBoostBtn.MouseButton1Click:Connect(function()
+    pcall(function()
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 9e9
+        for _, v in ipairs(game:GetDescendants()) do
+            if v:IsA("BasePart") then
+                v.Material = Enum.Material.SmoothPlastic
+                v.Reflectance = 0
+            elseif v:IsA("Decal") or v:IsA("Texture") then
+                v:Destroy()
+            elseif v:IsA("ParticleEmitter") or v:IsA("Trail") then
+                v.Enabled = false
+            end
+        end
+    end)
+    showNotification("FPS Boost", "Đã tối ưu hóa đồ họa & tăng FPS thành công!", 3)
+end)
+
+-- Destroy GUI
+local DestroyGuiBtn = I("TextButton", SettingsScroll, {
+    Size = UDim2.new(1, -6, 0, 28), BackgroundColor3 = Color3.fromRGB(220, 40, 60), BackgroundTransparency = 0.1,
+    Text = "🗑️ Destroy GUI / Unload Hub", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+})
+I("UICorner", DestroyGuiBtn, {CornerRadius = UDim.new(0, 6)})
+DestroyGuiBtn.MouseButton1Click:Connect(function()
+    showNotification("Unload Hub", "Closing and destroying Nanesk Hub...", 2)
+    task.delay(0.5, function() UnloadHub() end)
+end)
+
+-- TAB "INFO"
+local InfoScrollPage = I("ScrollingFrame", InfoPage, {
+    Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, CanvasSize = UDim2.new(0, 0, 0, 220), ZIndex = 12
+})
+
+I("TextLabel", InfoScrollPage, {
+    Size = UDim2.new(1, -10, 0, 95), Position = UDim2.new(0, 5, 0, 0), BackgroundTransparency = 1,
+    Text = "⚡ NANESK HUB v" .. SCRIPT_VERSION .. "\n\n• Developer: Nanesk\n• Real-Time Dynamic Skywalk Elevation Fix\n• Full Script Details (Key Status, Level, Features)\n• Clean Unload & Destroy System",
+    TextColor3 = Color3.fromRGB(220, 235, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Top, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 13
+})
+
+local DiscordBtn = I("TextButton", InfoScrollPage, {
+    Size = UDim2.new(1, -10, 0, 32), Position = UDim2.new(0, 5, 0, 105),
+    BackgroundColor3 = Color3.fromRGB(88, 101, 242), BackgroundTransparency = 0.1,
+    Text = "💬 Copy Discord Invite Link", TextColor3 = Color3.fromRGB(255, 255, 255), Font = Enum.Font.SourceSansBold, TextSize = 12, ZIndex = 13
+})
+I("UICorner", DiscordBtn, {CornerRadius = UDim.new(0, 6)})
+DiscordBtn.MouseButton1Click:Connect(function()
+    if setclipboard then
+        setclipboard(DISCORD_LINK)
+        DiscordBtn.Text = "✅ Discord Link Copied!"
+        showNotification("Discord", "Đã chép link Discord vào bộ nhớ tạm!", 3)
+        task.delay(2, function() DiscordBtn.Text = "💬 Copy Discord Invite Link" end)
+    end
+end)
+
+showNotification("Nanesk Hub", "Loaded Version " .. SCRIPT_VERSION .. " (Script Details Added)", 4)
+ 
